@@ -1,0 +1,54 @@
+[project]
+name = "alembic-output"
+version = "0.1.0"
+description = "See the end-state schema of your Alembic migrations. No database required."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Pedro Cavalcante", email = "pedrocolrj@gmail.com" }]
+keywords = ["alembic", "sqlalchemy", "migrations", "schema", "erd", "mermaid"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Database",
+    "Topic :: Software Development :: Documentation",
+    "Typing :: Typed",
+]
+dependencies = ["typer>=0.12", "pyyaml>=6"]
+
+[project.urls]
+Homepage = "https://github.com/pedrocava/alembic-output"
+Repository = "https://github.com/pedrocava/alembic-output"
+Issues = "https://github.com/pedrocava/alembic-output/issues"
+
+[project.scripts]
+alembic-output = "alembic_output.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.7,<0.8"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11", "alembic>=1.13", "types-pyyaml"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+# probe.py runs under the *target* project's interpreter and imports alembic/sqlalchemy
+# dynamically; it is not part of our typed surface.
+exclude = "src/alembic_output/probe.py"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
