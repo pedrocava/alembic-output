@@ -3,8 +3,7 @@ name: ci
 on:
   push:
     branches: [main]
-    tags: ["v*"]
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
@@ -13,8 +12,8 @@ jobs:
       matrix:
         python: ["3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
         with:
           enable-cache: true
       - run: uv sync --python ${{ matrix.python }}
@@ -23,16 +22,66 @@ jobs:
       - run: uv run mypy src/
       - run: uv run pytest -q
 
+  probe:
+    # The package needs 3.11+, but probe.py is exec'd under the *target project's*
+    # interpreter, so it has to keep clearing their floor. Nothing else guards this.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
+        with:
+          enable-cache: true
+      - name: replay the fixture under python 3.9
+        run: |
+          uv venv --python 3.9 /tmp/target
+          uv pip install --python /tmp/target/bin/python "alembic>=1.13"
+          /tmp/target/bin/python src/alembic_output/probe.py \
+            --config tests/fixtures/proj/alembic.ini > /tmp/probe.json
+      - name: assert the traps still hold
+        run: |
+          python3 - <<'PY'
+          import json
+          d = json.load(open("/tmp/probe.json"))
+          ops = {r["rev"]: [o["kind"] for o in r["ops"]] for r in d["revisions"]}
+          assert d["heads"] == ["0004"], d["heads"]
+          assert len(d["revisions"]) == 5, len(d["revisions"])
+          assert ops["0003a"] == ["alter_column", "add_column", "drop_column"], ops["0003a"]
+          assert "add_column" in ops["0003b"], ops["0003b"]
+          assert any(w["kind"] == "raw-sql" for w in d["warnings"]), d["warnings"]
+          print("probe ok under 3.9")
+          PY
+
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2 # need the previous commit to compare the version against
+      - id: check
+        run: |
+          new=$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)
+          old=$(git show HEAD~1:pyproject.toml 2>/dev/null | grep -m1 '^version = ' | cut -d'"' -f2 || true)
+          if [ "$new" != "$old" ] || [ "${{ github.event_name }}" = workflow_dispatch ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version $new (previous ${old:-none}), event ${{ github.event_name }}"
+
   publish:
-    # Tagged commits only, and only once the matrix is green.
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
+    # No tags: publish when pyproject's version changes on main, or on a manual run.
+    # An unchanged version is a no-op, so ordinary commits to main are safe.
+    needs: [test, probe, version]
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
       id-token: write # PyPI trusted publishing — no API token to store or leak
+      contents: read # naming any permission zeroes the rest, and checkout needs this
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
       - run: uv build
-      - run: uv publish --trusted-publishing always
+      - run: uv publish

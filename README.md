@@ -77,11 +77,12 @@ Pure Python, no npm, no Node. To check a Mermaid diagram renders, paste it into
 
 ## Releasing
 
-Tag and push; CI builds and publishes to PyPI via trusted publishing (no API tokens).
+No tags. Bump `version` in `pyproject.toml`, merge to `main`, and CI publishes to PyPI via trusted
+publishing (no API tokens). If the version is unchanged, it just doesn't publish — so ordinary
+commits to `main` are safe.
 
-```bash
-git tag v0.1.0 && git push origin v0.1.0
-```
+The very first release is the exception: `0.1.0` was introduced in the initial commit, so it never
+*changes* and can't be detected. Publish it once by hand from the Actions tab (`Run workflow`).
 
 One-time setup: add a [pending publisher](https://docs.pypi.org/trusted-publishers/) on PyPI for
 this repo, workflow `ci.yml`, environment `pypi`.
