@@ -47,5 +47,5 @@ TODO
 
 ## Git & PRs
 
-* Terse commit messages in pt-br, in informal tone and no caps.
+* Terse commit messages in English, in informal tone and no caps.
 * No claude (and any other LLM) authorship metadata in commits
