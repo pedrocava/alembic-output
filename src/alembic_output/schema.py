@@ -8,11 +8,11 @@ alembic installed.
 from __future__ import annotations
 
 import re
-from typing import Any
+import typing
 
-Snapshot = dict[str, Any]
-Table = dict[str, Any]
-Op = dict[str, Any]
+Snapshot = dict[str, typing.Any]
+Table = dict[str, typing.Any]
+Op = dict[str, typing.Any]
 
 
 def _key(table: str, schema: str | None) -> str:
@@ -33,7 +33,7 @@ def _new_table(name: str, schema: str | None) -> Table:
     }
 
 
-def _split_fks(col: dict[str, Any]) -> list[dict[str, Any]]:
+def _split_fks(col: dict[str, typing.Any]) -> list[dict[str, typing.Any]]:
     """Pull inline `sa.Column(..., sa.ForeignKey("orgs.id"))` up to the table level.
 
     Table-level and column-level foreign keys mean the same thing, and the ER renderer
@@ -169,7 +169,7 @@ def fold(ops: list[Op]) -> Snapshot:
     return {"tables": tables}
 
 
-def _add_constraint(t: Table, c: dict[str, Any]) -> None:
+def _add_constraint(t: Table, c: dict[str, typing.Any]) -> None:
     kind = c["type"]
     if kind == "primary_key":
         t["primary_key"] = list(c["columns"])
@@ -219,18 +219,15 @@ def _rename_column(t: Table, old: str, new: str) -> None:
             item["columns"] = [new if c == old else c for c in item["columns"]]
 
 
-# ---------------------------------------------------------------- diff
-
-
-def _dict_diff(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+def _dict_diff(a: dict[str, typing.Any], b: dict[str, typing.Any]) -> dict[str, typing.Any]:
     added = {k: v for k, v in b.items() if k not in a}
     removed = {k: v for k, v in a.items() if k not in b}
     changed = {k: {"from": a[k], "to": b[k]} for k in a if k in b and a[k] != b[k]}
     return {"added": added, "removed": removed, "changed": changed}
 
 
-def _table_diff(a: Table, b: Table) -> dict[str, Any]:
-    out: dict[str, Any] = {}
+def _table_diff(a: Table, b: Table) -> dict[str, typing.Any]:
+    out: dict[str, typing.Any] = {}
     for part in ("columns", "unique", "checks", "indexes"):
         d = _dict_diff(a[part], b[part])
         if any(d.values()):
@@ -250,7 +247,7 @@ def _table_diff(a: Table, b: Table) -> dict[str, Any]:
     return out
 
 
-def _fk_id(fk: dict[str, Any]) -> tuple[Any, ...]:
+def _fk_id(fk: dict[str, typing.Any]) -> tuple[typing.Any, ...]:
     return (
         tuple(fk["columns"]),
         fk["referent_table"],
@@ -259,7 +256,7 @@ def _fk_id(fk: dict[str, Any]) -> tuple[Any, ...]:
     )
 
 
-def diff(before: Snapshot, after: Snapshot) -> dict[str, Any]:
+def diff(before: Snapshot, after: Snapshot) -> dict[str, typing.Any]:
     """Structural delta between two folded snapshots."""
     a, b = before["tables"], after["tables"]
     changed = {}
@@ -273,7 +270,3 @@ def diff(before: Snapshot, after: Snapshot) -> dict[str, Any]:
         "tables_removed": sorted(k for k in a if k not in b),
         "tables_changed": changed,
     }
-
-
-def is_empty(delta: dict[str, Any]) -> bool:
-    return not (delta["tables_added"] or delta["tables_removed"] or delta["tables_changed"])

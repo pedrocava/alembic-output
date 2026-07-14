@@ -52,3 +52,8 @@ exclude = "src/alembic_output/probe.py"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+python_files = ["*.py"]
+# With python_files = *.py, pytest would otherwise try to import the fixture project's
+# migrations as test modules — and `from app import GUID` only resolves under the probe's
+# prepend_sys_path handling, so they'd fail at collection time.
+norecursedirs = ["fixtures"]

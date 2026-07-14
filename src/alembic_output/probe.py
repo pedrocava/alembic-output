@@ -8,20 +8,19 @@ Never runs env.py, never builds an engine, never opens a connection.
 """
 
 import argparse
+import contextlib
 import json
 import os
+import pathlib
 import re
 import sys
 import traceback
-from contextlib import contextmanager
 
+import alembic.op
 import sqlalchemy as sa
-from alembic.config import Config
-from alembic.operations import BatchOperations, Operations, ops
-from alembic.runtime.migration import MigrationContext
-from alembic.script import ScriptDirectory
-
-# ---------------------------------------------------------------- recording
+from alembic import config, operations, script
+from alembic.operations import ops
+from alembic.runtime import migration
 
 
 class _BatchImpl:
@@ -38,9 +37,9 @@ class _BatchImpl:
         self.schema = schema
 
 
-class _RecordingBatch(BatchOperations):
+class _RecordingBatch(operations.BatchOperations):
     def __init__(self, migration_context, impl, sink):
-        BatchOperations.__init__(self, migration_context, impl=impl)
+        operations.BatchOperations.__init__(self, migration_context, impl=impl)
         self._sink = sink
 
     def invoke(self, operation):
@@ -48,11 +47,11 @@ class _RecordingBatch(BatchOperations):
         return None
 
 
-class RecordingOperations(Operations):
+class RecordingOperations(operations.Operations):
     """Captures ops instead of executing them. All 30 sugar methods funnel through invoke()."""
 
     def __init__(self, migration_context, warn):
-        Operations.__init__(self, migration_context)
+        operations.Operations.__init__(self, migration_context)
         self.recorded = []
         self._warn = warn
         dialect = migration_context.dialect.name
@@ -76,7 +75,7 @@ class RecordingOperations(Operations):
         # common idiom. Hand back a mock connection so the dialect branch resolves.
         return self._bind
 
-    @contextmanager
+    @contextlib.contextmanager
     def batch_alter_table(self, table_name, schema=None, **kw):
         # Upstream hardcodes BatchOperations(...) rather than type(self), so every op
         # inside a batch block would escape invoke() entirely. Override wholesale, and
@@ -85,11 +84,6 @@ class RecordingOperations(Operations):
             self.migration_context, _BatchImpl(table_name, schema), self.recorded
         )
         yield batch
-
-
-# ---------------------------------------------------------------- normalizing
-
-_UNSET = object()
 
 
 def _type_str(type_, dialect):
@@ -301,7 +295,6 @@ def _normalize(op, dialect, warn):
             "table": op.table_name,
             "schema": op.schema,
             "name": op.constraint_name,
-            "constraint_type": op.constraint_type,
         }
 
     if t in ("CreateTableCommentOp", "DropTableCommentOp"):
@@ -331,12 +324,9 @@ def _snip(s, n=80):
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
-# ---------------------------------------------------------------- walking
-
-
-def _apply_prepend_sys_path(config, ini_dir):
+def _apply_prepend_sys_path(cfg, ini_dir):
     # Normally env.py's caller does this. We don't run env.py.
-    raw = config.get_main_option("prepend_sys_path")
+    raw = cfg.get_main_option("prepend_sys_path")
     if not raw:
         return
     for p in re.split(r"[,;\s]+", raw):
@@ -345,21 +335,19 @@ def _apply_prepend_sys_path(config, ini_dir):
 
 
 def run(ini_path, bind_dialect, render_dialect):
-    import pathlib
-
     ini = pathlib.Path(ini_path).resolve()
     # alembic resolves a relative script_location against the CWD, which is why you run
     # `alembic` from the project root. Same rules here. We're a one-shot subprocess.
     os.chdir(ini.parent)
-    config = Config(str(ini))
-    _apply_prepend_sys_path(config, ini.parent)
-    script = ScriptDirectory.from_config(config)
+    cfg = config.Config(str(ini))
+    _apply_prepend_sys_path(cfg, ini.parent)
+    sdir = script.ScriptDirectory.from_config(cfg)
 
     rdialect = None
     if render_dialect:
         rdialect = sa.engine.url.make_url(f"{render_dialect}://").get_dialect()()
 
-    ctx = MigrationContext.configure(dialect_name=bind_dialect)  # connection=None; no DB
+    ctx = migration.MigrationContext.configure(dialect_name=bind_dialect)  # connection=None; no DB
     warnings = []
     current = {"rev": None}
 
@@ -367,15 +355,13 @@ def run(ini_path, bind_dialect, render_dialect):
         warnings.append({"rev": current["rev"], "kind": kind, "message": message})
 
     recorder = RecordingOperations(ctx, warn)
-
     revisions = []
-    import alembic.op
 
     alembic.op._proxy = recorder  # _install_proxy() no-ops on a subclass; this is all it does
     try:
-        # walk_revisions() yields head->base. _upgrade_revs is the exact list alembic
-        # itself executes, and hands back migration_fn already bound to module.upgrade.
-        for step in script._upgrade_revs("heads", "base"):
+        # walk_revisions() yields head->base. _upgrade_revs is the exact list alembic itself
+        # executes, and hands back migration_fn already bound to module.upgrade.
+        for step in sdir._upgrade_revs("heads", "base"):
             s = step.revision
             current["rev"] = s.revision
             recorder.recorded = []
@@ -392,7 +378,6 @@ def run(ini_path, bind_dialect, render_dialect):
                 {
                     "rev": s.revision,
                     "down": list(down) if isinstance(down, tuple) else ([down] if down else []),
-                    "branch_labels": sorted(s.branch_labels or []),
                     "doc": s.doc,
                     "ops": [_normalize(o, rdialect, warn) for o in recorder.recorded],
                 }
@@ -401,7 +386,7 @@ def run(ini_path, bind_dialect, render_dialect):
         alembic.op._proxy = None
 
     return {
-        "heads": list(script.get_heads()),
+        "heads": list(sdir.get_heads()),
         "bind_dialect": bind_dialect,
         "render_dialect": render_dialect,
         "revisions": revisions,

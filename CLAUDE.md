@@ -19,6 +19,10 @@ Two constraints follow, and both are load-bearing:
   floor, not ours. The rest of the package requires 3.11+.
 - Nothing in the probe may open a connection, build an engine, or run `env.py`.
 
+`cli.py` is the only module that imports `typer`. Everything else raises `errors.Error` for a
+problem that is the user's to fix, and the CLI turns it into a one-line message at the boundary.
+Anything *else* escaping is a bug in us and should look like one — a traceback.
+
 ### Deliberate exception to "more small modules"
 
 `probe.py` stays a **single file, exec'd by path**, against the small-modules guideline. Being one

@@ -1,100 +1,35 @@
-"""Snapshots, deltas and revision graphs -> json, yaml, markdown, mermaid."""
+"""Human-readable reports."""
 
 from __future__ import annotations
 
-import json
-import re
-from typing import Any
+import typing
 
-import yaml
+from .. import schema
+from . import mermaid
 
-Snapshot = dict[str, Any]
-
-
-def structured(data: Any, fmt: str) -> str:
-    if fmt == "json":
-        return json.dumps(data, indent=2, default=str)
-    return yaml.safe_dump(data, sort_keys=False, default_flow_style=False, allow_unicode=True)
+Warnings = list[dict[str, typing.Any]]
 
 
-# ---------------------------------------------------------------- mermaid
-
-# Mermaid's erDiagram grammar allows parens and brackets in an attribute type, but NOT
-# spaces or commas — so "DOUBLE PRECISION" and "NUMERIC(10, 2)" break the whole diagram.
-_ER_BAD = re.compile(r"[^A-Za-z0-9_()\[\]-]+")
-
-
-def _er_type(t: str | None) -> str:
-    if not t:
-        return "unknown"
-    safe = _ER_BAD.sub("_", t).strip("_")
-    return safe or "unknown"
-
-
-def _er_name(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_]", "_", name)
-
-
-def er_diagram(snap: Snapshot) -> str:
-    lines = ["erDiagram"]
-    tables = snap["tables"]
-
-    for key, t in tables.items():
-        fk_cols = {c for fk in t["foreign_keys"] for c in fk["columns"]}
-        uq_cols = {c for u in t["unique"].values() for c in u["columns"]}
-        lines.append(f"    {_er_name(key)} {{")
-        for col in t["columns"].values():
-            keys = []
-            if col["name"] in t["primary_key"]:
-                keys.append("PK")
-            if col["name"] in fk_cols:
-                keys.append("FK")
-            if col["name"] in uq_cols:
-                keys.append("UK")
-            parts = [_er_type(col["type"]), _er_name(col["name"])]
-            if keys:
-                parts.append(",".join(keys))
-            note = col.get("comment") or ("nullable" if col["nullable"] else "not null")
-            parts.append(f'"{note}"')
-            lines.append("        " + " ".join(parts))
-        lines.append("    }")
-
-    for key, t in tables.items():
-        for fk in t["foreign_keys"]:
-            parent = fk["referent_table"]
-            if not parent or parent not in tables:
-                continue  # dangling reference; don't invent an entity for it
-            optional = any(t["columns"].get(c, {}).get("nullable", True) for c in fk["columns"])
-            arrow = "||--o{" if optional else "||--|{"
-            label = fk["name"] or "references"
-            lines.append(f'    {_er_name(parent)} {arrow} {_er_name(key)} : "{label}"')
-
-    return "\n".join(lines)
-
-
-def history_graph(revisions: list[dict[str, Any]], heads: list[str]) -> str:
-    lines = ["graph TD"]
-    for r in revisions:
-        doc = (r.get("doc") or "").replace('"', "'").split("\n")[0]
-        tag = " ⬅ head" if r["rev"] in heads else ""
-        lines.append(f'    {_er_name(r["rev"])}["{r["rev"]}<br/>{doc}{tag}"]')
-    for r in revisions:
-        for down in r["down"]:
-            lines.append(f"    {_er_name(down)} --> {_er_name(r['rev'])}")
-    return "\n".join(lines)
-
-
-# ---------------------------------------------------------------- markdown
-
-
-def _fmt(v: Any) -> str:
+def _fmt(v: typing.Any) -> str:
     return "—" if v in (None, "") else f"`{v}`"
 
 
-def snapshot_md(snap: Snapshot, warnings: list[dict[str, Any]] | None = None) -> str:
+def unmodeled(warnings: Warnings) -> str:
+    out = [
+        "> ### ⚠ Unmodeled operations",
+        "> The schema below is **incomplete**. These operations changed the database in ways "
+        "this tool cannot see:",
+        ">",
+    ]
+    for w in warnings:
+        out.append(f"> - `{w['rev']}` — {w['message']}")
+    return "\n".join(out)
+
+
+def snapshot(snap: schema.Snapshot, warnings: Warnings | None = None) -> str:
     out = ["# Schema", ""]
     if warnings:
-        out += [unmodeled_md(warnings), ""]
+        out += [unmodeled(warnings), ""]
     if not snap["tables"]:
         out.append("_No tables._")
     for key, t in snap["tables"].items():
@@ -135,15 +70,15 @@ def snapshot_md(snap: Snapshot, warnings: list[dict[str, Any]] | None = None) ->
     return "\n".join(out).rstrip() + "\n"
 
 
-def delta_md(delta: dict[str, Any], title: str = "Diff") -> str:
-    out = [f"## {title}", ""]
-    body = _delta_body(delta)
-    out += body if body else ["_No schema change._"]
-    return "\n".join(out).rstrip() + "\n"
+def er(diagram: str, warnings: Warnings) -> str:
+    body = f"# Schema\n\n{mermaid.fence(diagram)}"
+    if warnings:
+        body += "\n" + unmodeled(warnings) + "\n"
+    return body
 
 
-def _delta_body(
-    delta: dict[str, Any], renames: dict[str, dict[str, str]] | None = None
+def _body(
+    delta: dict[str, typing.Any], renames: dict[str, dict[str, str]] | None = None
 ) -> list[str]:
     """`renames` maps table -> {old_column: new_column}, so a rename doesn't read as a drop."""
     renames = renames or {}
@@ -193,7 +128,12 @@ def _delta_body(
     return out
 
 
-def _renames(rev: dict[str, Any]) -> dict[str, dict[str, str]]:
+def delta(d: dict[str, typing.Any], title: str = "Diff") -> str:
+    body = _body(d)
+    return "\n".join([f"## {title}", "", *(body or ["_No schema change._"])]).rstrip() + "\n"
+
+
+def _renames(rev: dict[str, typing.Any]) -> dict[str, dict[str, str]]:
     # ponytail: only used for single-revision diffs, where a rename is unambiguous. Over a
     # multi-revision range a column renamed twice (a->b->c) would need chain-following;
     # there, add+drop is the honest reading.
@@ -204,25 +144,24 @@ def _renames(rev: dict[str, Any]) -> dict[str, dict[str, str]]:
     return out
 
 
-def accumulation_md(steps: list[tuple[dict[str, Any], dict[str, Any]]]) -> str:
+def accumulation(steps: list[tuple[dict[str, typing.Any], dict[str, typing.Any]]]) -> str:
     """Per-revision sections: the schema accumulating, one migration at a time."""
     out = ["# Accumulated changes", ""]
-    for rev, delta in steps:
+    for rev, d in steps:
         doc = (rev.get("doc") or "").split("\n")[0]
         out.append(f"## `{rev['rev']}` — {doc}")
-        body = _delta_body(delta, _renames(rev))
+        body = _body(d, _renames(rev))
         out += body if body else ["_No schema change._"]
-        raw = [o for o in rev["ops"] if o["kind"] in ("raw_sql", "bulk_insert")]
-        for o in raw:
+        for o in rev["ops"]:
             if o["kind"] == "raw_sql":
                 out.append(f"    - ⚠ **raw SQL, not modeled**: `{o['sql'].strip()}`")
-            else:
+            elif o["kind"] == "bulk_insert":
                 out.append(f"    - (data) bulk insert of {o['rows']} row(s) into `{o['table']}`")
         out.append("")
     return "\n".join(out).rstrip() + "\n"
 
 
-def history_md(revisions: list[dict[str, Any]], heads: list[str]) -> str:
+def history(revisions: list[dict[str, typing.Any]], heads: list[str]) -> str:
     out = ["# Revision history", ""]
     for r in revisions:
         doc = (r.get("doc") or "").split("\n")[0]
@@ -231,19 +170,3 @@ def history_md(revisions: list[dict[str, Any]], heads: list[str]) -> str:
         merge = " _(merge)_" if len(r["down"]) > 1 else ""
         out.append(f"- `{r['rev']}`{tag}{merge} — {doc}  \n  from: {down}")
     return "\n".join(out).rstrip() + "\n"
-
-
-def unmodeled_md(warnings: list[dict[str, Any]]) -> str:
-    out = [
-        "> ### ⚠ Unmodeled operations",
-        "> The schema below is **incomplete**. These operations changed the database in ways "
-        "this tool cannot see:",
-        ">",
-    ]
-    for w in warnings:
-        out.append(f"> - `{w['rev']}` — {w['message']}")
-    return "\n".join(out)
-
-
-def fence(mermaid: str) -> str:
-    return f"```mermaid\n{mermaid}\n```\n"

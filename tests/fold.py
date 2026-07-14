@@ -227,7 +227,8 @@ def test_diff_reports_added_removed_and_changed():
 
 def test_diff_of_identical_snapshots_is_empty():
     a = schema.fold([create("t", col("x"))])
-    assert schema.is_empty(schema.diff(a, schema.fold([create("t", col("x"))])))
+    d = schema.diff(a, schema.fold([create("t", col("x"))]))
+    assert not (d["tables_added"] or d["tables_removed"] or d["tables_changed"])
 
 
 def test_end_state_matches_the_fixture_chain(head):

@@ -1,14 +1,14 @@
 import json
+import pathlib
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
 from alembic_output import schema
 
-PROJ = Path(__file__).parent / "fixtures" / "proj"
-PROBE = Path(__file__).parent.parent / "src" / "alembic_output" / "probe.py"
+PROJ = pathlib.Path(__file__).parent / "fixtures" / "proj"
+PROBE = pathlib.Path(__file__).parent.parent / "src" / "alembic_output" / "probe.py"
 
 
 @pytest.fixture(scope="session")
